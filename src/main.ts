@@ -643,6 +643,17 @@ viewer.onRendered = (page) => {
     void redrawPageHighlights(viewer.currentPage());
   }
 };
+viewer.onExternalLink = (url) => {
+  if (TAURI) {
+    // MVP 不引入 opener 插件，Tauri 下只提示，不在 webview 内打开
+    const brief = url.length > 80 ? url.slice(0, 80) + "…" : url;
+    toast(`外部链接：${brief}`, 3200);
+    return;
+  }
+  const win = window.open(url, "_blank");
+  if (win) win.opener = null;
+  else toast("浏览器拦截了新标签页，请允许弹窗", 3000);
+};
 
 /* ---------------- 拖放 ---------------- */
 async function setupDragDrop() {
