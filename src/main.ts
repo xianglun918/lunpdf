@@ -18,6 +18,7 @@ const docTitle = $("doc-title");
 const pageInput = $<HTMLInputElement>("page-input");
 const pageTotal = $("page-total");
 const zoomLabel = $("btn-zoom-reset");
+const btnSpread = $<HTMLButtonElement>("btn-spread");
 const welcome = $("welcome");
 const loading = $("loading");
 const loadingText = $("loading-text");
@@ -43,6 +44,8 @@ interface LastState {
   page: number;
   scale: number;
   fitMode: "width" | "page" | "custom";
+  /** 双页模式；旧数据没有该字段时视为关闭（向后兼容） */
+  spread?: boolean;
 }
 interface RecentItem {
   path: string;
@@ -88,6 +91,21 @@ function toggleTheme() {
   applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 }
 applyTheme((readLS<string>(LS.theme, "light") as "light" | "dark") ?? "light");
+
+/* ---------------- 双页模式 ---------------- */
+
+/** 同步「双页」按钮的视觉状态（aria-pressed / active 类） */
+function syncSpreadUI(on: boolean) {
+  btnSpread.setAttribute("aria-pressed", String(on));
+  btnSpread.classList.toggle("active", on);
+  btnSpread.title = on ? "双页模式（已开启）" : "双页模式";
+}
+
+/** 应用双页状态：viewer 布局 + 按钮视觉 */
+function applySpread(on: boolean) {
+  viewer.setSpread(on);
+  syncSpreadUI(on);
+}
 
 /* ---------------- 小工具 ---------------- */
 let toastTimer: number | null = null;
@@ -155,6 +173,8 @@ async function openFile(path: string | null, file?: File) {
     showLoading("正在解析 PDF…");
     const last = readLS<LastState | null>(LS.last, null);
     const same = !!last && (last.path === path || (!path && last.name === file?.name));
+    // 双页状态跟文档一起记忆：换文档时回到默认单页
+    applySpread(same && !!last!.spread);
     await viewer.load(bytes, {
       startPage: same ? last!.page : 1,
       startScale: same && last!.fitMode === "custom" ? last!.scale : undefined,
@@ -239,6 +259,7 @@ function savePosition() {
     page: viewer.currentPage(),
     scale: viewer.scale,
     fitMode: viewer.fitMode,
+    spread: viewer.spread,
   };
   writeLS(LS.last, last);
 }
@@ -489,6 +510,10 @@ function bindUI() {
   $("btn-zoom-out").onclick = () => viewer.zoomBy(1 / 1.15);
   $("btn-zoom-reset").onclick = () => viewer.setScale(1, "custom");
   $("btn-fit-width").onclick = () => viewer.applyFit();
+  $("btn-spread").onclick = () => {
+    applySpread(!viewer.spread);
+    scheduleSavePosition();
+  };
   $("btn-outline").onclick = () => setSidebar(!sidebarVisible || activeTab !== "outline", "outline");
   $("btn-search").onclick = () => setSidebar(!sidebarVisible || activeTab !== "search", "search");
   $("btn-theme").onclick = toggleTheme;
@@ -700,8 +725,17 @@ async function boot() {
         const resp = await fetch(auto);
         const buf = new Uint8Array(await resp.arrayBuffer());
         hideLoading();
-        await viewer.load(buf, { startPage: 1, fitMode: "width" });
-        state.name = auto.split("/").pop() || auto;
+        // 刷新后按文件名恢复上次的页码 / 缩放 / 双页状态
+        const previewName = auto.split("/").pop() || auto;
+        const last = readLS<LastState | null>(LS.last, null);
+        const same = !!last && (last.name === previewName || last.path === previewName);
+        applySpread(same && !!last!.spread);
+        await viewer.load(buf, {
+          startPage: same ? last!.page : 1,
+          startScale: same && last!.fitMode === "custom" ? last!.scale : undefined,
+          fitMode: same ? last!.fitMode : "width",
+        });
+        state.name = previewName;
         docTitle.textContent = state.name;
         docTitle.classList.remove("empty");
         welcome.classList.add("hidden");

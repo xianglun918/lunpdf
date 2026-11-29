@@ -67,6 +67,8 @@ export class PdfViewer {
 
   scale = 1;
   fitMode: FitMode = "width";
+  /** 双页（对开）模式：第 1 页封面单独居中，其后 (2,3)(4,5)… 两页并排 */
+  spread = false;
   private readonly scaleMin = 0.15;
   private readonly scaleMax = 8;
 
@@ -402,7 +404,12 @@ export class PdfViewer {
 
   computeFitScale(bw = 0, bh = 0): number {
     const padding = 28;
-    const vw = this.viewportEl.clientWidth - padding;
+    const gap = 14;
+    // 双页模式下每页只占半个视口宽；窄窗口会退化成单列（与 style.css 的媒体查询一致）
+    const twoCol = this.spread && !this.spreadNarrow;
+    const vw = twoCol
+      ? (this.viewportEl.clientWidth - padding - gap) / 2
+      : this.viewportEl.clientWidth - padding;
     const vh = this.viewportEl.clientHeight - padding;
     if (!bw || !bh) {
       const b = this.pageBaseSize();
@@ -411,6 +418,11 @@ export class PdfViewer {
     }
     if (this.fitMode === "page") return clamp(Math.min(vw / bw, vh / bh), this.scaleMin, this.scaleMax);
     return clamp(vw / bw, this.scaleMin, this.scaleMax);
+  }
+
+  /** 窄窗口下双页自动退化为单列（<900px，与 style.css 媒体查询保持同步） */
+  private get spreadNarrow(): boolean {
+    return window.matchMedia("(max-width: 900px)").matches;
   }
 
   applyFit() {
@@ -437,6 +449,20 @@ export class PdfViewer {
 
   setFitMode(mode: FitMode) {
     this.fitMode = mode;
+  }
+
+  /** 切换双页（对开）模式：只改布局与适配缩放，保持当前阅读页。 */
+  setSpread(on: boolean) {
+    const next = !!on;
+    if (this.spread === next) return;
+    const anchor = this.loaded ? this.anchor() : null;
+    this.spread = next;
+    this.pagesEl.classList.toggle("spread", next);
+    if (!this.loaded) return;
+    if (this.fitMode !== "custom") this.setScaleInternal(this.computeFitScale());
+    if (anchor) this.restoreAnchor(anchor);
+    this.notifyPage();
+    this.renderVisible();
   }
 
   /** 缩放：先按旧 scale 取基准尺寸，再重排所有占位并作废位图。 */
