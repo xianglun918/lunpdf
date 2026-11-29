@@ -10,7 +10,9 @@ v0.1.0（未发布，main 分支，未打 tag）。
 
 - `src-tauri/src/lib.rs` — 仅两个命令：`read_pdf_file`（IPC raw bytes，512MB 上限）、`file_exists`；其余逻辑全在 TS 前端
 - `src/viewer.ts` — pdf.js 封装：连续滚动 + IntersectionObserver 按需渲染 + 2 并发队列 + 离屏回收 + 缩放保锚点 + 文本层 + 搜索/高亮
-- `src/main.ts` — 应用层：工具栏、侧栏（目录/搜索）、最近打开、位置记忆、拖拽、主题、快捷键
+- `src/thumbnails.ts` — 缩略图侧栏：IntersectionObserver 懒渲染（root=`#pane-thumbs`、并发 ≤2、generation 作废旧文档），当前页行高亮（双页时整行两页）
+- `src/annotations.ts` — 注释层：包装 pdf.js `AnnotationLayer`，跳过 TEXT/POPUP/FILEATTACHMENT，内部链接跳页、外链交给回调
+- `src/main.ts` — 应用层：工具栏、侧栏（目录/搜索/缩略图）、双页开关、最近打开、位置记忆、拖拽、主题、快捷键
 - `index.html` / `src/style.css` — 静态骨架与样式
 - `public/cmaps` `public/standard_fonts` — pdf.js CJK 文本所需资源，随包分发（体积主要来源）
 - `tools/gen_icon.py` — 图标生成；`src-tauri/icons/` 已提交
@@ -23,7 +25,10 @@ v0.1.0（未发布，main 分支，未打 tag）。
   - `sample-cn.pdf`（14 页中文）：目录高亮只标当前章节、搜索「原理」15 处、页内高亮跨页/缩放/回收后均正确、无 404、无 console 错误
   - `sample-en.pdf`（5.4MB / 1313 页英文）：搜索 `the` 806ms，命中上限 3000 且 UI 显示「3000+ 处」
 - `npm run app:build` 成功（macOS aarch64，rustc 1.100.1）：`src-tauri/target/release/bundle/macos/LunPDF.app` 10.41 MiB、`dmg/LunPDF_0.1.0_aarch64.dmg` 8.72 MiB；增量 release 编译 1m13s
-- `node tools/smoke.mjs` 9 项检查全绿（加载、页数、目录单高亮、搜索、高亮、缩放、主题、4xx、console）
+- 三项功能合并后再跑 `npm run app:build` 成功（release 30.71s），产物同上尺寸
+- `node tools/smoke.mjs` 检查全绿（加载、页数、目录单高亮、搜索、高亮、缩放、主题、4xx、console）
+- 三项新功能合并后联合验证（CDP 9451，1440×1000）：缩略图懒加载与跟随高亮、点缩略图跳页、双页对开（封面单页、p2/p3 并排、fit 宽度重算、窄窗口退单列）、注释层（sample-links 内部链接跳页、尺寸差 0px）、搜索 15 处高亮在翻页/缩放/回收后仍正确，无 console 错误
+- 双页 + 缩略图交叉验证：双页下点第 5 个缩略图，页码显示行首 4，缩略图整行 [4,5] 同时高亮
 - 历史：0.1.0 最初在 Linux 上 `tauri build` 出 deb 并在 Xvfb 内启动验证过；macOS 产物构建成功但尚未双击运行验证
 
 ## 最新修复（2026-11-30）
@@ -35,15 +40,23 @@ v0.1.0（未发布，main 分支，未打 tag）。
 5. **侧栏开合重置自定义缩放**：仅 fit 模式重新 `applyFit()`，自定义缩放只 `renderVisible()`
 6. **高亮重绘**：按页缓存命中矩形（`hlCache`/`hlToken`），缩放、翻页、单页渲染完成后按需重绘；`onRendered(page)` 精确重绘该页
 
+## 新增功能（2026-11-30 合并，未发布）
+
+1. **双页对开模式**：`viewer.setSpread(on)` 切换 `#pages.spread` 两列 grid，封面单页跨列居中，窄窗口（<900px）自动退回单列；切布局后按 fit 模式重算缩放并 restoreAnchor；`spread` 随文件记入 `lunpdf:last`
+2. **缩略图侧栏**：`ThumbnailPane` 用 IntersectionObserver 懒渲染可见缩略图（并发 ≤2，generation 作废旧文档），点击跳页，当前阅读行高亮（双页整行）
+3. **注释层与链接**：`renderAnnotations()` 包装 pdf.js `AnnotationLayer`（跳过 TEXT/POPUP/FILEATTACHMENT），内部链接走 `viewer.resolveDestination()` 跳页，外链交给 `onExternalLink`（浏览器 window.open / Tauri toast）
+
 ## 待办
 
 - [x] macOS (aarch64) 安装包构建成功（.app + .dmg）
 - [ ] Windows / Linux 安装包与 CI 发版实测（`.github/workflows/release.yml` 尚未真跑过）
 - [ ] macOS 产物真机启动验证（构建成功，未实际双击运行）
-- [ ] 零自动化测试：至少加一个 CDP smoke 脚本（见 `tools/`）
+- [x] CDP 冒烟脚本 `tools/smoke.mjs`（无测试框架）
 - [ ] 无 ESLint / Prettier / 测试框架
 - [ ] 1313 页级文档的内存峰值与 `textCache` 增长（每页文本 + 每页命中矩形缓存在主进程内存）
-- [ ] 可选增强：缩略图侧栏、双页模式、注释/表单层、大纲折叠、搜索选项（大小写/整词）
+- [x] 缩略图侧栏、双页模式、注释层（2026-11-30）
+- [ ] 缩略图离屏 canvas 回收（当前只懒加载，大量页滚动后 canvas 常驻）
+- [ ] 可选增强：注释/表单编辑、大纲折叠、搜索选项（大小写/整词）
 - [ ] 包体优化：pdf.worker 2.4MB、cmaps/standard_fonts 是否可按需加载
 
 ## 踩过的坑（勿重复）
@@ -56,6 +69,9 @@ v0.1.0（未发布，main 分支，未打 tag）。
 6. `vite preview` 默认只监听 `[::1]`，用 127.0.0.1 访问会 ERR_CONNECTION_REFUSED；启动加 `--host 127.0.0.1`（或访问 localhost）。
 7. Chrome `--dump-dom` / `--virtual-time-budget` 不等异步 fetch，只看到欢迎页；交互验证必须走 CDP。
 8. 改完 TS 无法只靠编辑器检查：以 `npm run build`（`tsc --noEmit && vite build`）为准。
+9. **双页模式的 `currentPage()` 返回行内左页**：点缩略图跳到第 5 页时页码显示 4，缩略图高亮必须整行（`markActive(page, span)`），按单页标会错位。
+10. **注释层要手动清理**：`maybeRelease()` / `setScaleInternal()` 必须一并清 `annDiv`，否则回收页残留链接框；重建靠 `annRendered = false`。
+11. 缩略图不要塞进 `viewer` 主渲染队列：`ThumbnailPane` 自带并发 2 与 rootMargin 25%，混在一起大文档会抢首屏渲染。
 
 ## 命令
 

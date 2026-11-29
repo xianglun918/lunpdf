@@ -651,7 +651,8 @@ async function startOpen() {
 viewer.onPageChange = (page, total) => {
   pageInput.value = String(page);
   pageTotal.textContent = String(total);
-  thumbs.markActive(page);
+  // 双页模式下当前行包含左右两页，缩略图同时高亮整行（奇数页为封面，不扩展）
+  thumbs.markActive(page, viewer.spread && page > 1 && page % 2 === 0 ? 2 : 1);
   if (outline.length) markOutlineActive();
   if (hits.length) void redrawPageHighlights(page);
 };

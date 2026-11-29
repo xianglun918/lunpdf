@@ -72,11 +72,13 @@ export class ThumbnailPane {
     this.markActive(this.viewer.currentPage());
   }
 
-  /** 高亮当前页（翻页时调用，不滚动列表）。 */
-  markActive(page: number) {
+  /** 高亮当前可见页（翻页时调用，不滚动列表）；双页模式下 span=2 同时高亮右侧那页。 */
+  markActive(page: number, span = 1) {
     if (!this.entries.length) return;
     const n = Math.min(Math.max(Math.round(page), 1), this.entries.length);
-    for (const e of this.entries) e.el.classList.toggle("active", e.page === n);
+    const width = Math.max(1, Math.round(span));
+    const to = Math.min(n + width - 1, this.entries.length);
+    for (const e of this.entries) e.el.classList.toggle("active", e.page >= n && e.page <= to);
     this.activePage = n;
   }
 

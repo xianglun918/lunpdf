@@ -7,7 +7,9 @@
 LunPDF 是 Tauri 2 + pdf.js v6 的本地 PDF 阅读器：Rust 后端只有两个命令，所有阅读器逻辑在 TypeScript。
 
 - 渲染核心 `src/viewer.ts`：连续滚动、按需渲染（IntersectionObserver + 2 并发队列）、离屏回收、缩放保锚点、文本层、搜索命中矩形
-- 应用层 `src/main.ts`：工具栏、目录/搜索侧栏、最近打开、位置记忆、主题、快捷键、拖拽
+- 缩略图 `src/thumbnails.ts`：侧栏缩略图懒加载（IntersectionObserver，并发 2），当前页行高亮
+- 注释层 `src/annotations.ts`：pdf.js AnnotationLayer 包装，内部链接跳页、外链回调
+- 应用层 `src/main.ts`：工具栏、目录/搜索/缩略图侧栏、双页开关、最近打开、位置记忆、主题、快捷键、拖拽
 - 资源：`public/cmaps`、`public/standard_fonts`（pdf.js 必需，勿删）；产物 `dist/`
 
 ## 常用命令
@@ -28,8 +30,12 @@ LunPDF 是 Tauri 2 + pdf.js v6 的本地 PDF 阅读器：Rust 后端只有两个
    - 释放一页必须同时清 canvas 尺寸、`textDiv`、`hlDiv` 三处，否则残留文字/高亮
    - 搜索命中上限 3000（`MAX_SEARCH_HITS`），截断时置 `searchTruncated`，UI 用「N+ 处」
    - `cMapUrl` / `standardFontDataUrl` 必须是相对当前文档的路径（打包后 assetBase 变化）
+   - 双页模式 `currentPage()` 返回行内左页；缩略图高亮用 `markActive(page, span = 2)` 覆盖整行
+   - 注释层与 canvas/text/hl 一样要在 `maybeRelease()` 与 `setScaleInternal()` 里清空（`annDiv`），靠 `annRendered = false` 重建
+   - 缩略图渲染走 `ThumbnailPane` 自己的并发限制（2），不要塞进 `viewer` 主渲染队列
 4. 注释与 UI 文案用中文；变量/函数/类名用英文。
 5. 不要引入 React/Vue 或重型依赖；保持纯 DOM + 少量工具函数。
+6. 双页/缩略图/注释相关改动，单页与双页两种布局都要验证（`?url=` + 工具栏双页按钮）。
 
 ## 验证手段
 

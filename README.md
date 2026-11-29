@@ -6,6 +6,9 @@
 
 - **连续滚动阅读**：只渲染视口附近的页面，几百页文档也不卡；离屏页面自动回收位图
 - **目录侧栏**：读取 PDF outline，点击跳转，随阅读进度高亮当前章节
+- **缩略图侧栏**：懒加载页面缩略图，点击跳转，跟随当前阅读位置高亮
+- **双页对开**：左右并排像纸质书，封面单独居中；窄窗口自动退回单列
+- **注释与链接**：渲染 PDF 注释层（高亮、链接等），内部链接跳页，外部链接交给系统浏览器
 - **全文搜索**：跨页搜索 + 结果列表 + 页内高亮定位（Ctrl+F）
 - **文字可选中复制**：叠加 pdf.js 文本层，中文（CJK）文档需要 cMap，已内置
 - **缩放**：适应宽度 / 适应整页 / 25%–800%，缩放时保持当前阅读位置
@@ -46,6 +49,7 @@ npm run app:build -- --bundles deb,appimage
 
 - 后端只有一个命令：`read_pdf_file(path)`，走 Tauri IPC raw payload 返回字节，避免大文件被序列化成 JSON 数组
 - 前端渲染核心在 `src/viewer.ts`：`IntersectionObserver` 驱动按需渲染 + 2 并发队列 + 缩放保锚点
+- 缩略图 `src/thumbnails.ts` 独立懒加载（并发 2）；注释层 `src/annotations.ts` 包装 pdf.js `AnnotationLayer`
 - pdf.js 的 `cmaps/`、`standard_fonts/` 通过 `public/` 随包分发，`cMapUrl` 指向应用内相对路径
 - 窗口隐藏（最小化/切后台）时浏览器会暂停 rAF，pdf.js 渲染会挂起；已监听 `visibilitychange` 在恢复时补渲染
 
