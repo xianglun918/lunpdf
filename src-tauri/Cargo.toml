@@ -2,9 +2,12 @@
 name = "lunpdf"
 version = "0.1.0"
 description = "LunPDF — 轻量本地 PDF 阅读器"
-authors = ["lun"]
+authors = ["xianglun918"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.90"
+license = "MIT"
+repository = "https://github.com/xianglun918/lunpdf"
+homepage = "https://github.com/xianglun918/lunpdf#readme"
 
 [lib]
 name = "lunpdf_lib"

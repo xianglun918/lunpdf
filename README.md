@@ -16,6 +16,8 @@
 
 ## 开发
 
+> 环境要求：Node.js 20.19+ / 22.12+（Vite 7）、Rust 1.90+（Tauri 2.12 依赖 `icu`/`muda`，低版本编译失败）。macOS 只需 Command Line Tools。
+
 ```bash
 npm install
 npm run app:dev      # 开发模式（自动起 vite + tauri 窗口）
@@ -24,8 +26,9 @@ npm run app:dev      # 开发模式（自动起 vite + tauri 窗口）
 浏览器里调 UI（不需要 Rust）：
 
 ```bash
-npm run build && npx vite preview --port 4173
+npm run build && npx vite preview --port 4173 --host 127.0.0.1
 # 打开 http://127.0.0.1:4173/?url=/sample-cn.pdf
+# 仓库不含示例 PDF（.gitignore 忽略 public/sample-*.pdf），自备一份放进 public/ 后重新 build
 ```
 
 ## 打包
@@ -48,4 +51,4 @@ npm run app:build -- --bundles deb,appimage
 
 ## 许可
 
-MIT。图标与代码均为本项目原创。
+MIT，见 [LICENSE](LICENSE)。图标与代码均为本项目原创。

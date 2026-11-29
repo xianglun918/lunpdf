@@ -2,6 +2,15 @@
   "name": "lunpdf",
   "private": true,
   "version": "0.1.0",
+  "description": "LunPDF — 轻量、纯本地的 PDF 阅读器（Tauri 2 + pdf.js）",
+  "license": "MIT",
+  "author": "xianglun918",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xianglun918/lunpdf.git"
+  },
+  "homepage": "https://github.com/xianglun918/lunpdf#readme",
+  "keywords": ["pdf", "pdf-reader", "tauri", "pdfjs", "desktop"],
   "type": "module",
   "scripts": {
     "dev": "vite",
