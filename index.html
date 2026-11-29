@@ -60,6 +60,9 @@
           <div class="side-tabs">
             <button class="side-tab active" data-tab="outline">目录</button>
             <button class="side-tab" data-tab="search">搜索</button>
+            <button class="side-tab" data-tab="thumbs" title="缩略图">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="13" width="7" height="7" rx="1"/><rect x="14" y="13" width="7" height="7" rx="1"/></svg>缩略图
+            </button>
             <button id="side-close" class="icon-btn small" title="关闭侧栏">
               <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
             </button>
@@ -71,6 +74,9 @@
               <span id="search-count" class="search-count"></span>
             </div>
             <div id="search-results" class="search-results"><div class="empty">输入关键词开始搜索</div></div>
+          </div>
+          <div id="pane-thumbs" class="side-pane hidden">
+            <div id="thumb-list" class="thumb-list"></div>
           </div>
         </aside>
 

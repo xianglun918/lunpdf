@@ -52,6 +52,8 @@ export class PdfViewer {
   private viewportEl: HTMLElement;
   private pagesEl: HTMLElement;
   private doc: any = null;
+  /** 缩略图页面代理缓存：pdf.js 内部按页缓存，重复 getPage 代价很小 */
+  private thumbPages = new Map<number, any>();
   private entries: PageEntry[] = [];
   private observer: IntersectionObserver | null = null;
   private alignTimer: number | null = null;
@@ -469,6 +471,41 @@ export class PdfViewer {
     window.setTimeout(() => this.renderVisible(), instant ? 0 : 280);
   }
 
+  /* ---------------- 缩略图 ---------------- */
+
+  /** 把某页渲染到独立 canvas（侧栏缩略图用），cssWidth 为期望的 CSS 像素宽度。 */
+  async renderThumbnail(pageNumber: number, canvas: HTMLCanvasElement, cssWidth: number): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return;
+    const n = Math.min(Math.max(Math.round(pageNumber), 1), doc.numPages);
+    let page = this.thumbPages.get(n);
+    if (!page) {
+      try {
+        page = await doc.getPage(n);
+      } catch {
+        return;
+      }
+      // 等待期间文档可能已切换
+      if (this.doc !== doc) return;
+      this.thumbPages.set(n, page);
+    }
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.max(0.01, cssWidth / base.width);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const vpHi = page.getViewport({ scale: scale * dpr });
+    canvas.width = Math.max(1, Math.floor(vpHi.width));
+    canvas.height = Math.max(1, Math.floor(vpHi.height));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) return;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    try {
+      await page.render({ canvasContext: ctx, viewport: vpHi, intent: "display" }).promise;
+    } catch (err: any) {
+      if (err?.name !== "RenderingCancelledException") console.warn("thumb render failed", n, err);
+    }
+  }
+
   /* ---------------- 目录 ---------------- */
 
   async getOutline(): Promise<OutlineNode[]> {
@@ -657,6 +694,7 @@ export class PdfViewer {
     this.entries = [];
     this.pagesEl.innerHTML = "";
     this.textCache.clear();
+    this.thumbPages.clear();
   }
 }
 

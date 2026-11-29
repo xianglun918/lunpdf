@@ -3,6 +3,7 @@
  */
 import "./style.css";
 import { PdfViewer, type OutlineNode, type Rect, type SearchHit } from "./viewer";
+import { ThumbnailPane } from "./thumbnails";
 
 const TAURI = "__TAURI_INTERNALS__" in window;
 
@@ -24,6 +25,8 @@ const toastEl = $("toast");
 const dropHint = $("drop-hint");
 const paneOutline = $("pane-outline");
 const paneSearch = $("pane-search");
+const paneThumbs = $("pane-thumbs");
+const thumbList = $("thumb-list");
 const searchInput = $<HTMLInputElement>("search-input");
 const searchCount = $("search-count");
 const searchResults = $("search-results");
@@ -31,6 +34,7 @@ const recentBox = $("recent");
 const recentList = $("recent-list");
 
 const viewer = new PdfViewer(viewportEl, pagesEl);
+const thumbs = new ThumbnailPane(thumbList, viewer, (page) => viewer.goToPage(page));
 
 /* ---------------- 状态 ---------------- */
 interface LastState {
@@ -168,6 +172,7 @@ async function openFile(path: string | null, file?: File) {
     setDocTitle(state.name);
     pushRecent(path || state.name, state.name, viewer.currentPage());
     void buildOutline();
+    thumbs.setDocument();
     if (sidebarVisible && activeTab === "search") searchInput.focus();
     toast(`已打开 ${state.name} · 共 ${viewer.numPages} 页`);
   } catch (err: any) {
@@ -292,9 +297,9 @@ function markOutlineActive() {
 
 /* ---------------- 侧栏 ---------------- */
 let sidebarVisible = false;
-let activeTab: "outline" | "search" = "outline";
+let activeTab: "outline" | "search" | "thumbs" = "outline";
 
-function setSidebar(show: boolean, tab?: "outline" | "search") {
+function setSidebar(show: boolean, tab?: "outline" | "search" | "thumbs") {
   sidebarVisible = show;
   sidebar.classList.toggle("hidden", !show);
   if (tab) switchTab(tab);
@@ -312,14 +317,20 @@ function setSidebar(show: boolean, tab?: "outline" | "search") {
   }
 }
 
-function switchTab(tab: "outline" | "search") {
+function switchTab(tab: "outline" | "search" | "thumbs") {
   activeTab = tab;
   for (const b of Array.from(document.querySelectorAll<HTMLElement>(".side-tab"))) {
     b.classList.toggle("active", b.dataset.tab === tab);
   }
   paneOutline.classList.toggle("hidden", tab !== "outline");
   paneSearch.classList.toggle("hidden", tab !== "search");
+  paneThumbs.classList.toggle("hidden", tab !== "thumbs");
   if (tab === "search") setTimeout(() => searchInput.focus(), 30);
+  if (tab === "thumbs") {
+    // 首次打开（或文档在别处加载过）时补建列表，并立即触发首屏懒渲染
+    if (!thumbList.childElementCount) thumbs.setDocument();
+    thumbs.revealActive();
+  }
 }
 
 /* ---------------- 搜索 ---------------- */
@@ -484,7 +495,7 @@ function bindUI() {
   $("side-close").onclick = () => setSidebar(false);
 
   for (const b of Array.from(document.querySelectorAll<HTMLElement>(".side-tab"))) {
-    b.onclick = () => switchTab(b.dataset.tab as "outline" | "search");
+    b.onclick = () => switchTab(b.dataset.tab as "outline" | "search" | "thumbs");
   }
 
   pageInput.addEventListener("keydown", (e) => {
@@ -615,6 +626,7 @@ async function startOpen() {
 viewer.onPageChange = (page, total) => {
   pageInput.value = String(page);
   pageTotal.textContent = String(total);
+  thumbs.markActive(page);
   if (outline.length) markOutlineActive();
   if (hits.length) void redrawPageHighlights(page);
 };
@@ -686,6 +698,7 @@ async function boot() {
         pageInput.value = String(viewer.currentPage());
         pageTotal.textContent = String(viewer.numPages);
         void buildOutline();
+        thumbs.setDocument();
       } catch (err) {
         hideLoading();
         toast(`示例加载失败：${String(err).slice(0, 80)}`);
