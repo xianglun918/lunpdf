@@ -9,6 +9,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
 const P = pdfjsLib as any;
 const MAX_CONCURRENT_RENDER = 2;
+const MAX_SEARCH_HITS = 3000;
 
 export interface Rect {
   left: number;
@@ -65,7 +66,7 @@ export class PdfViewer {
 
   onPageChange: (page: number, total: number) => void = () => {};
   onScaleChange: (scale: number) => void = () => {};
-  onRendered: () => void = () => {};
+  onRendered: (page: number) => void = () => {};
   onLoadProgress: (done: number, total: number) => void = () => {};
 
   constructor(viewportEl: HTMLElement, pagesEl: HTMLElement) {
@@ -285,7 +286,7 @@ export class PdfViewer {
       entry.el.dataset.stage = "canvas-done";
       await this.renderTextLayer(entry, vp);
       entry.el.dataset.stage = "text-done";
-      this.onRendered();
+      this.onRendered(entry.index);
     } catch (err: any) {
       entry.el.dataset.stage = "render-error";
       entry.el.dataset.err = String(err?.name) + ": " + String(err?.message || err);
@@ -329,6 +330,7 @@ export class PdfViewer {
     entry.rendered = false;
     entry.textRendered = false;
     entry.textDiv.replaceChildren();
+    entry.hlDiv.replaceChildren();
     const idx = this.queue.indexOf(entry);
     if (idx >= 0) this.queue.splice(idx, 1);
     if (!entry.el.querySelector(".page-placeholder")) {
@@ -504,6 +506,8 @@ export class PdfViewer {
 
   /* ---------------- 文本抽取与搜索 ---------------- */
 
+  searchTruncated = false;
+
   private textCache = new Map<number, { text: string; items: { start: number; item: any }[] }>();
 
   private async pageText(i: number) {
@@ -533,8 +537,9 @@ export class PdfViewer {
     if (!this.doc || !q) return [];
     const lower = q.toLowerCase();
     const hits: SearchHit[] = [];
+    this.searchTruncated = false;
     let counter = 0;
-    for (let i = 1; i <= this.numPages; i++) {
+    pages: for (let i = 1; i <= this.numPages; i++) {
       if (shouldStop?.()) return hits;
       let rec: { text: string } | null = null;
       try {
@@ -556,7 +561,10 @@ export class PdfViewer {
             index: counter++,
           });
           from = pos + Math.max(1, q.length);
-          if (hits.length >= 3000) break;
+          if (hits.length >= MAX_SEARCH_HITS) {
+            this.searchTruncated = true;
+            break pages;
+          }
         }
       }
       onProgress?.(i, this.numPages);

@@ -2,7 +2,7 @@
  * LunPDF — 应用外壳：工具栏、侧栏、快捷键、文件打开、状态记忆。
  */
 import "./style.css";
-import { PdfViewer, type OutlineNode, type SearchHit } from "./viewer";
+import { PdfViewer, type OutlineNode, type Rect, type SearchHit } from "./viewer";
 
 const TAURI = "__TAURI_INTERNALS__" in window;
 
@@ -280,11 +280,14 @@ function markOutlineActive() {
   const cur = viewer.currentPage();
   let active: HTMLElement | null = null;
   for (const el of Array.from(paneOutline.querySelectorAll<HTMLElement>(".ol-item"))) {
+    el.classList.remove("active");
     const p = Number(el.dataset.page || 0);
-    el.classList.toggle("active", p > 0 && p <= cur);
     if (p > 0 && p <= cur) active = el;
   }
-  if (active) active.scrollIntoView({ block: "nearest" });
+  if (active) {
+    active.classList.add("active");
+    active.scrollIntoView({ block: "nearest" });
+  }
 }
 
 /* ---------------- 侧栏 ---------------- */
@@ -295,15 +298,17 @@ function setSidebar(show: boolean, tab?: "outline" | "search") {
   sidebarVisible = show;
   sidebar.classList.toggle("hidden", !show);
   if (tab) switchTab(tab);
+  // 侧栏开合只改变可用宽度：适应模式重算缩放，自定义缩放保持用户选择
+  const relayout = () => {
+    if (viewer.fitMode !== "custom") viewer.applyFit();
+    else viewer.renderVisible();
+  };
   if (show) {
     if (activeTab === "search") setTimeout(() => searchInput.focus(), 40);
-    setTimeout(() => viewer.applyFit(), 0);
+    setTimeout(relayout, 0);
     setTimeout(() => viewer.renderVisible(), 60);
   } else {
-    setTimeout(() => {
-      viewer.applyFit();
-      viewer.renderVisible();
-    }, 0);
+    setTimeout(relayout, 0);
   }
 }
 
@@ -327,6 +332,8 @@ function clearSearch() {
   searchToken++;
   hits = [];
   currentHit = -1;
+  hlCache.clear();
+  hlKey = "";
   viewer.clearAllHighlights();
   searchResults.replaceChildren();
   searchCount.textContent = "";
@@ -361,7 +368,9 @@ async function runSearch(q: string) {
 
   hits = found;
   currentHit = -1;
-  searchCount.textContent = found.length ? `${found.length} 处` : "无结果";
+  hlCache.clear();
+  hlKey = "";
+  searchCount.textContent = found.length ? `${found.length}${viewer.searchTruncated ? "+" : ""} 处` : "无结果";
   searchResults.replaceChildren();
   if (!found.length) {
     const d = document.createElement("div");
@@ -415,29 +424,48 @@ function gotoHit(i: number) {
   el?.classList.add("current");
   el?.scrollIntoView({ block: "nearest" });
   viewer.goToPage(h.page, false);
-  redrawPageHighlights(h.page);
+  void redrawPageHighlights(h.page, true);
 }
 
 let hlToken = 0;
+let hlKey = "";
+/** 每页命中矩形缓存，键含页码/缩放/当前命中，避免重复计算。 */
+const hlCache = new Map<string, { all: Rect[]; cur: Rect[] }>();
 
-async function redrawPageHighlights(page: number) {
-  const token = ++hlToken;
+function hlCacheKey(page: number): string {
+  return `${page}@${viewer.scale}@${currentHit}`;
+}
+
+async function pageHighlightRects(page: number): Promise<{ all: Rect[]; cur: Rect[] }> {
+  const key = hlCacheKey(page);
+  const cached = hlCache.get(key);
+  if (cached) return cached;
+  const list = hits.filter((h) => h.page === page);
+  const all = list.length
+    ? (await Promise.all(list.map((h) => viewer.hitRects(h.page, h.start, h.end)))).flat()
+    : [];
   const cur = currentHit >= 0 ? hits[currentHit] : null;
-  const byPage = new Map<number, SearchHit[]>();
-  for (const hit of hits) {
-    const arr = byPage.get(hit.page) ?? [];
-    arr.push(hit);
-    byPage.set(hit.page, arr);
+  const curRects = cur && cur.page === page ? await viewer.hitRects(cur.page, cur.start, cur.end) : [];
+  const rec = { all, cur: curRects };
+  hlCache.set(key, rec);
+  return rec;
+}
+
+/** 重画 page 前后 3 页的高亮；同一 key 不重复清理重绘。 */
+async function redrawPageHighlights(page: number, force = false) {
+  const key = `${page}@${viewer.scale}`;
+  if (!force && key === hlKey) return;
+  hlKey = key;
+  const token = ++hlToken;
+  const pages: number[] = [];
+  for (const h of hits) {
+    if (Math.abs(h.page - page) <= 3 && !pages.includes(h.page)) pages.push(h.page);
   }
+  const recs = new Map<number, { all: Rect[]; cur: Rect[] }>();
+  for (const p of pages) recs.set(p, await pageHighlightRects(p));
+  if (token !== hlToken) return;
   viewer.clearAllHighlights();
-  for (const [p, list] of byPage) {
-    if (Math.abs(p - page) > 3) continue;
-    const all = (await Promise.all(list.map((h) => viewer.hitRects(h.page, h.start, h.end)))).flat();
-    const curRects =
-      cur && cur.page === p ? await viewer.hitRects(cur.page, cur.start, cur.end) : [];
-    if (token !== hlToken) return;
-    viewer.renderHighlights(p, all, curRects);
-  }
+  for (const [p, r] of recs) viewer.renderHighlights(p, r.all, r.cur);
 }
 
 /* ---------------- UI 绑定 ---------------- */
@@ -588,14 +616,19 @@ viewer.onPageChange = (page, total) => {
   pageInput.value = String(page);
   pageTotal.textContent = String(total);
   if (outline.length) markOutlineActive();
+  if (hits.length) void redrawPageHighlights(page);
 };
 viewer.onScaleChange = (s) => {
   zoomLabel.textContent = `${Math.round(s * 100)}%`;
+  if (hits.length) void redrawPageHighlights(viewer.currentPage(), true);
 };
-viewer.onRendered = () => {
-  if (hits.length) {
-    const cur = viewer.currentPage();
-    redrawPageHighlights(cur);
+viewer.onRendered = (page) => {
+  if (!hits.length) return;
+  const cached = hlCache.get(hlCacheKey(page));
+  if (cached) {
+    viewer.renderHighlights(page, cached.all, cached.cur);
+  } else if (Math.abs(page - viewer.currentPage()) <= 3) {
+    void redrawPageHighlights(viewer.currentPage());
   }
 };
 
