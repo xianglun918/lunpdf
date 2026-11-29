@@ -4,6 +4,7 @@
  */
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
+import { createLinkService, renderAnnotations, type AnnotationLinkService } from "./annotations";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -40,11 +41,14 @@ interface PageEntry {
   canvas: HTMLCanvasElement;
   textDiv: HTMLDivElement;
   hlDiv: HTMLDivElement;
+  annDiv: HTMLDivElement;
   cssW: number;
   cssH: number;
   rendered: boolean;
   renderTask: any;
   textRendered: boolean;
+  annRendered: boolean;
+  annToken: number;
   page: any | null;
 }
 
@@ -68,10 +72,19 @@ export class PdfViewer {
   onScaleChange: (scale: number) => void = () => {};
   onRendered: (page: number) => void = () => {};
   onLoadProgress: (done: number, total: number) => void = () => {};
+  /** 外链点击回调（main.ts 设置：浏览器开新标签 / Tauri 提示） */
+  onExternalLink: (url: string) => void = () => {};
+
+  private readonly linkService: AnnotationLinkService;
 
   constructor(viewportEl: HTMLElement, pagesEl: HTMLElement) {
     this.viewportEl = viewportEl;
     this.pagesEl = pagesEl;
+    this.linkService = createLinkService({
+      resolveDestination: (dest) => this.resolveDestination(dest),
+      goToPage: (page) => this.goToPage(page),
+      openExternal: (url) => this.onExternalLink(url),
+    });
     this.viewportEl.addEventListener("scroll", () => this.onScroll(), { passive: true });
     window.addEventListener("resize", () => {
       if (!this.loaded) return;
@@ -132,7 +145,9 @@ export class PdfViewer {
       hlDiv.className = "hl-layer";
       const textDiv = document.createElement("div");
       textDiv.className = "textLayer";
-      el.append(canvas, hlDiv, textDiv);
+      const annDiv = document.createElement("div");
+      annDiv.className = "annotationLayer";
+      el.append(canvas, hlDiv, textDiv, annDiv);
       this.pagesEl.appendChild(el);
 
       const entry: PageEntry = {
@@ -141,11 +156,14 @@ export class PdfViewer {
         canvas,
         textDiv,
         hlDiv,
+        annDiv,
         cssW: base.width * this.scale,
         cssH: base.height * this.scale,
         rendered: false,
         renderTask: null,
         textRendered: false,
+        annRendered: false,
+        annToken: 0,
         page: i === 1 ? first : null,
       };
       this.sizeEntry(entry, entry.cssW, entry.cssH);
@@ -220,6 +238,8 @@ export class PdfViewer {
     entry.textDiv.style.height = `${H}px`;
     entry.hlDiv.style.width = `${W}px`;
     entry.hlDiv.style.height = `${H}px`;
+    entry.annDiv.style.width = `${W}px`;
+    entry.annDiv.style.height = `${H}px`;
   }
 
   /* ---------------- 渲染队列 ---------------- */
@@ -286,6 +306,7 @@ export class PdfViewer {
       entry.el.dataset.stage = "canvas-done";
       await this.renderTextLayer(entry, vp);
       entry.el.dataset.stage = "text-done";
+      await this.renderAnnotationLayer(entry, vp);
       this.onRendered(entry.index);
     } catch (err: any) {
       entry.el.dataset.stage = "render-error";
@@ -319,6 +340,33 @@ export class PdfViewer {
     }
   }
 
+  /** 渲染注释层：复用 pdf.js AnnotationLayer，失败只打 dataset 标记不影响页面。 */
+  private async renderAnnotationLayer(entry: PageEntry, vp: any) {
+    if (entry.annRendered || !entry.page) return;
+    const token = ++entry.annToken;
+    entry.annDiv.replaceChildren();
+    try {
+      await renderAnnotations(entry.page, entry.annDiv, vp, this.linkService);
+      if (token !== entry.annToken) {
+        // 渲染期间发生缩放/释放，丢弃这批 DOM
+        entry.annDiv.replaceChildren();
+        return;
+      }
+      entry.annRendered = true;
+      entry.el.dataset.stage = "annotations-done";
+    } catch (err: any) {
+      entry.el.dataset.stage = "annotations-error";
+      entry.el.dataset.err = String(err?.name) + ": " + String(err?.message || err);
+    }
+  }
+
+  /** 作废注释层：清空 DOM 并让在途渲染结果失效。 */
+  private clearAnnotationLayer(entry: PageEntry) {
+    entry.annToken++;
+    entry.annRendered = false;
+    entry.annDiv.replaceChildren();
+  }
+
   private maybeRelease(entry: PageEntry) {
     if (!entry.rendered || entry.renderTask) return;
     const vpRect = this.viewportEl.getBoundingClientRect();
@@ -331,6 +379,7 @@ export class PdfViewer {
     entry.textRendered = false;
     entry.textDiv.replaceChildren();
     entry.hlDiv.replaceChildren();
+    this.clearAnnotationLayer(entry);
     const idx = this.queue.indexOf(entry);
     if (idx >= 0) this.queue.splice(idx, 1);
     if (!entry.el.querySelector(".page-placeholder")) {
@@ -407,6 +456,7 @@ export class PdfViewer {
       e.canvas.height = 0;
       e.textDiv.replaceChildren();
       e.hlDiv.replaceChildren();
+      this.clearAnnotationLayer(e);
       this.sizeEntry(e, base.w * this.scale, base.h * this.scale);
     }
     this.queue = [];
@@ -467,6 +517,23 @@ export class PdfViewer {
     this.viewportEl.scrollTo({ top: Math.max(0, y - 10), behavior: instant ? "auto" : "smooth" });
     this.notifyPage();
     window.setTimeout(() => this.renderVisible(), instant ? 0 : 280);
+  }
+
+  /** 把注释/目录里的 dest 解析成 1-based 页码；解析失败返回 null。 */
+  private async resolveDestination(dest: any): Promise<number | null> {
+    if (!this.doc) return null;
+    try {
+      let d = dest;
+      if (typeof d === "string") d = await this.doc.getDestination(d);
+      if (Array.isArray(d) && d.length) {
+        const ref = d[0];
+        const idx = typeof ref === "number" ? ref : await this.doc.getPageIndex(ref);
+        return idx + 1;
+      }
+    } catch {
+      /* 解析失败不跳转 */
+    }
+    return null;
   }
 
   /* ---------------- 目录 ---------------- */
