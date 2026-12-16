@@ -4,12 +4,12 @@
 
 ## 项目速览
 
-LunPDF 是 Tauri 2 + pdf.js v6 的本地 PDF 阅读器：Rust 后端只有两个命令，所有阅读器逻辑在 TypeScript。
+LunPDF 是 Tauri 2 + pdf.js v6 的本地 PDF 阅读器：Rust 后端只有三个命令（`read_pdf_file` / `file_exists` / `take_pending_open`），所有阅读器逻辑在 TypeScript。
 
 - 渲染核心 `src/viewer.ts`：连续滚动、按需渲染（IntersectionObserver + 2 并发队列）、离屏回收、缩放保锚点、文本层、搜索命中矩形
 - 缩略图 `src/thumbnails.ts`：侧栏缩略图懒加载（IntersectionObserver，并发 2），当前页行高亮
 - 注释层 `src/annotations.ts`：pdf.js AnnotationLayer 包装，内部链接跳页、外链回调
-- 应用层 `src/main.ts`：工具栏、目录/搜索/缩略图侧栏、双页开关、最近打开、位置记忆、主题、快捷键、拖拽
+- 应用层 `src/main.ts`：工具栏、目录/搜索/缩略图侧栏、双页开关、最近打开、位置记忆、主题、快捷键、拖拽、外部打开（文件关联）
 - 资源：`public/cmaps`、`public/standard_fonts`（pdf.js 必需，勿删）；产物 `dist/`
 
 ## 常用命令
@@ -36,6 +36,7 @@ LunPDF 是 Tauri 2 + pdf.js v6 的本地 PDF 阅读器：Rust 后端只有两个
 4. 注释与 UI 文案用中文；变量/函数/类名用英文。
 5. 不要引入 React/Vue 或重型依赖；保持纯 DOM + 少量工具函数。
 6. 双页/缩略图/注释相关改动，单页与双页两种布局都要验证（`?url=` + 工具栏双页按钮）。
+7. 外部打开（文件关联）约定：后端只把路径入队并 `emit("lunpdf:open-request")`，前端 `setupExternalOpen()` 里 `listen` 后用 `take_pending_open()` 逐条拉取并 `openFile()`；不要把路径直接放在事件 payload 里（冷启动时事件可能早于监听注册而丢失）。
 
 ## 验证手段
 

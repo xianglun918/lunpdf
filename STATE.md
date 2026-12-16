@@ -8,7 +8,7 @@ v0.1.0（未发布，main 分支，未打 tag）。
 
 ## 代码结构
 
-- `src-tauri/src/lib.rs` — 仅两个命令：`read_pdf_file`（IPC raw bytes，512MB 上限）、`file_exists`；其余逻辑全在 TS 前端
+- `src-tauri/src/lib.rs` — 三个命令：`read_pdf_file`（IPC raw bytes，512MB 上限）、`file_exists`、`take_pending_open`；外部打开队列 `PendingOpen`（macOS `RunEvent::Opened` / Win·Linux 启动参数）+ 唤醒事件 `lunpdf:open-request`；其余逻辑全在 TS 前端
 - `src/viewer.ts` — pdf.js 封装：连续滚动 + IntersectionObserver 按需渲染 + 2 并发队列 + 离屏回收 + 缩放保锚点 + 文本层 + 搜索/高亮
 - `src/thumbnails.ts` — 缩略图侧栏：IntersectionObserver 懒渲染（root=`#pane-thumbs`、并发 ≤2、generation 作废旧文档），当前页行高亮（双页时整行两页）
 - `src/annotations.ts` — 注释层：包装 pdf.js `AnnotationLayer`，跳过 TEXT/POPUP/FILEATTACHMENT，内部链接跳页、外链交给回调
@@ -29,7 +29,9 @@ v0.1.0（未发布，main 分支，未打 tag）。
 - `node tools/smoke.mjs` 检查全绿（加载、页数、目录单高亮、搜索、高亮、缩放、主题、4xx、console）
 - 三项新功能合并后联合验证（CDP 9451，1440×1000）：缩略图懒加载与跟随高亮、点缩略图跳页、双页对开（封面单页、p2/p3 并排、fit 宽度重算、窄窗口退单列）、注释层（sample-links 内部链接跳页、尺寸差 0px）、搜索 15 处高亮在翻页/缩放/回收后仍正确，无 console 错误
 - 双页 + 缩略图交叉验证：双页下点第 5 个缩略图，页码显示行首 4，缩略图整行 [4,5] 同时高亮
-- 历史：0.1.0 最初在 Linux 上 `tauri build` 出 deb 并在 Xvfb 内启动验证过；macOS 产物构建成功但尚未双击运行验证
+- 历史：0.1.0 最初在 Linux 上 `tauri build` 出 deb 并在 Xvfb 内启动验证过
+- macOS 真机启动验证（2026-12-16，LunPDF.app + WKWebView）：打开 1313 页 PDF 恢复正常位置（第 790 页 / 201%）、双页开关、目录、搜索（"algorithm" 2779 处、跨页高亮与点击跳转）、缩略图懒加载与当前行高亮均正常
+- 文件关联真机复测（2026-12-16）：冷启动 `open -a LunPDF.app sample-cn.pdf` 与运行中再次 `open -a` 均自动打开目标文件（修复前只出欢迎页）
 
 ## 最新修复（2026-11-30）
 
@@ -39,6 +41,7 @@ v0.1.0（未发布，main 分支，未打 tag）。
 4. **favicon 404**：index.html 增加内联 SVG icon
 5. **侧栏开合重置自定义缩放**：仅 fit 模式重新 `applyFit()`，自定义缩放只 `renderVisible()`
 6. **高亮重绘**：按页缓存命中矩形（`hlCache`/`hlToken`），缩放、翻页、单页渲染完成后按需重绘；`onRendered(page)` 精确重绘该页
+7. **文件关联不打开文件**：Info.plist / tauri.conf 已注册 PDF 关联，但后端未处理打开事件。新增 `PendingOpen` 队列 + `take_pending_open` 命令 + `lunpdf:open-request` 唤醒事件；macOS 监听 `RunEvent::Opened`，Win/Linux 解析启动参数；前端 `setupExternalOpen()` 拉取并 `openFile()`
 
 ## 新增功能（2026-11-30 合并，未发布）
 
@@ -50,7 +53,8 @@ v0.1.0（未发布，main 分支，未打 tag）。
 
 - [x] macOS (aarch64) 安装包构建成功（.app + .dmg）
 - [ ] Windows / Linux 安装包与 CI 发版实测（`.github/workflows/release.yml` 尚未真跑过）
-- [ ] macOS 产物真机启动验证（构建成功，未实际双击运行）
+- [x] macOS 产物真机启动验证（2026-12-16，真机启动 + 文件关联打开）
+- [ ] Windows / Linux 文件关联（启动参数路径）未在对应平台实测
 - [x] CDP 冒烟脚本 `tools/smoke.mjs`（无测试框架）
 - [ ] 无 ESLint / Prettier / 测试框架
 - [ ] 1313 页级文档的内存峰值与 `textCache` 增长（每页文本 + 每页命中矩形缓存在主进程内存）
@@ -72,6 +76,7 @@ v0.1.0（未发布，main 分支，未打 tag）。
 9. **双页模式的 `currentPage()` 返回行内左页**：点缩略图跳到第 5 页时页码显示 4，缩略图高亮必须整行（`markActive(page, span)`），按单页标会错位。
 10. **注释层要手动清理**：`maybeRelease()` / `setScaleInternal()` 必须一并清 `annDiv`，否则回收页残留链接框；重建靠 `annRendered = false`。
 11. 缩略图不要塞进 `viewer` 主渲染队列：`ThumbnailPane` 自带并发 2 与 rootMargin 25%，混在一起大文档会抢首屏渲染。
+12. 文件关联（外部打开）不能只在事件里传路径：页面监听注册晚于冷启动事件会丢文件。后端先入队 `PendingOpen` 再 `emit` 唤醒，前端监听后循环调 `take_pending_open` 拉取；Tauri `RunEvent::Opened` 仅 macOS/iOS/Android 有，其他平台走 `std::env::args`。
 
 ## 命令
 

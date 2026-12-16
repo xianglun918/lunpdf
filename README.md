@@ -14,6 +14,7 @@
 - **缩放**：适应宽度 / 适应整页 / 25%–800%，缩放时保持当前阅读位置
 - **阅读位置记忆**：按文件记住页码与缩放，下次打开自动回到原处；最近打开列表
 - **拖拽打开**：PDF 直接拖进窗口
+- **文件关联**：在 Finder / 文件管理器中双击 PDF，或「打开方式」选择 LunPDF 直接打开
 - **主题**：浅色 / 暖色暗色模式
 - **快捷键**：`Ctrl+O` 打开、`Ctrl+F` 搜索、`←/→` 翻页、`Ctrl+/Ctrl-` 缩放、`W` 适应宽度、`D` 切主题、`T` 目录
 
@@ -47,7 +48,8 @@ npm run app:build -- --bundles deb,appimage
 
 ## 技术说明
 
-- 后端只有一个命令：`read_pdf_file(path)`，走 Tauri IPC raw payload 返回字节，避免大文件被序列化成 JSON 数组
+- 后端三个命令：`read_pdf_file(path)` 走 Tauri IPC raw payload 返回字节（避免大文件被序列化成 JSON 数组）；`file_exists(path)` 校验最近打开路径；`take_pending_open()` 取出外部打开队列中的下一个路径
+- 外部打开（文件关联）：macOS 走 `RunEvent::Opened`，Windows / Linux 读取启动参数；后端先把路径入队再发 `lunpdf:open-request` 唤醒前端拉取，冷启动与运行中打开都不会丢
 - 前端渲染核心在 `src/viewer.ts`：`IntersectionObserver` 驱动按需渲染 + 2 并发队列 + 缩放保锚点
 - 缩略图 `src/thumbnails.ts` 独立懒加载（并发 2）；注释层 `src/annotations.ts` 包装 pdf.js `AnnotationLayer`
 - pdf.js 的 `cmaps/`、`standard_fonts/` 通过 `public/` 随包分发，`cMapUrl` 指向应用内相对路径

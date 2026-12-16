@@ -707,11 +707,53 @@ async function setupDragDrop() {
   });
 }
 
+/* ---------------- 外部打开（文件关联 / Finder 双击） ---------------- */
+let drainingOpen = false;
+let openWake = false;
+
+/** 拉取并依次打开后端队列里的文件；事件只负责唤醒，避免冷启动时丢事件。 */
+async function drainPendingOpen() {
+  if (!TAURI) return;
+  if (drainingOpen) {
+    openWake = true;
+    return;
+  }
+  drainingOpen = true;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    do {
+      openWake = false;
+      for (;;) {
+        const path = await invoke<string | null>("take_pending_open").catch(() => null);
+        if (!path) break;
+        await openFile(path);
+      }
+    } while (openWake);
+  } finally {
+    drainingOpen = false;
+  }
+}
+
+async function setupExternalOpen() {
+  if (!TAURI) return;
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    await listen("lunpdf:open-request", () => {
+      void drainPendingOpen();
+    });
+  } catch (err) {
+    console.error("监听外部打开失败", err);
+  }
+  // 冷启动：文件可能在页面监听注册前就已入队
+  await drainPendingOpen();
+}
+
 /* ---------------- 启动 ---------------- */
 async function boot() {
   bindUI();
   renderRecent();
   void setupDragDrop();
+  void setupExternalOpen();
 
   if (!TAURI) {
     const note = document.createElement("div");
